@@ -48,3 +48,30 @@ baseline:
 # Zusammenfassung weight decay variation:
 loss kurven sehen eig gleich aus, andere plots soweit auch
 ------------------------------------------------------------
+# ----------------------------------------------------------
+ERA 24
+# ----------------------------------------------------------
+# vary warmup
+
+era24_baseline
+    warmup_iterations: int = 100
+era24_warmup_200
+era24_warmup_300
+era24_warmup_400
+era24_warmup_500
+era24_warmup_600
+
+# Zusammenfassung:
+warmup variation macht wemig unterschied, alle Modelle divergieren irgendwann
+warmup 400-600 iterationen am besten geeignet
+
+# ----------------------------------------------------------
+# re-weighting decay modes (sl, dl, fh)
+
+era24_sampling_111
+era24_sampling_11p51
+era24_sampling_121
+era24_sampling_1p511
+era24_sampling_211
+era24_sampling_1p51p51
+era24_sampling_221
