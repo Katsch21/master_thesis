@@ -4,8 +4,6 @@ import logging
 import os
 import sys
 
-import psutil
-
 from bbTT.monitoring.logger.formatter import ColoredFormatter
 from bbTT.monitoring.logger.log_level import CUSTOM_LEVELS
 
@@ -121,6 +119,13 @@ def _memory_log_method(self: logging.Logger, tag: str, *, level: int = logging.D
     """
     # check first , so psutil call is skipped when level is disabled
     if not self.isEnabledFor(level):
+        return
+
+    # psutil is optional: environments that only run an export (e.g. a cvmfs stack) do not ship it
+    try:
+        import psutil
+    except ImportError:
+        self.log(level, "[MEM] %-30s (psutil not installed)", tag, stacklevel=stacklevel)
         return
 
     # read out file and anon information

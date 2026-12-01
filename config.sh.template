@@ -32,3 +32,11 @@ export INPUT_DATA_DIR="${TRAINING_ROOT}/${ERA}"
 export VENV_ROOT="/data/dust/user/${USER}/pyenv_virtualenvs"  # directory containing the virtualenvs
 export ML_ENV_CHOICE="ml_torch" # name of the virtualenv
 export ML_ENV="${ML_ENV_CHOICE}_${ML_SYSTEM}"
+
+
+# optional: run the pt2 export (bbtt-export) with the torch version of the framework that will load the
+# model. The maxwell virtualenv has it (torch 2.8.0), the naf one not; the export runs on the CPU, so the
+# maxwell venv works on naf as well. On maxwell the interpreter is the active one and nothing is switched.
+# EXPORT_SETUP is sourced first when set (e.g. for a cvmfs environment). Empty EXPORT_PYTHON: no switch.
+export EXPORT_PYTHON=""
+export EXPORT_SETUP=""

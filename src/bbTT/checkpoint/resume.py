@@ -198,7 +198,12 @@ def _coerce(value: str, hint: Any) -> Any:
     return parsed
 
 
-def apply_overrides(config: FullConfig, overrides: Iterable[Override], current: FullConfig | None = None) -> None:
+def apply_overrides(
+    config: FullConfig,
+    overrides: Iterable[Override],
+    current: FullConfig | None = None,
+    log: bool = True,
+) -> None:
     """
     Write the overrides into *config* in place. This is the last step of building a config, nothing after it
     changes a value again except ``__post_init__`` derived fields (see _rerun_post_init).
@@ -208,6 +213,7 @@ def apply_overrides(config: FullConfig, overrides: Iterable[Override], current: 
         overrides (Iterable[Override]): Parsed --override arguments.
         current (FullConfig | None): Source of the plain "PATH" form, the code config on a resume.
             None for a fresh training, where "PATH" without a value is a no-op and therefore an error.
+        log (bool): Log every applied override. False for a pure validation of overrides (bbtt-train-scan).
 
     Raises:
         ValueError: For "PATH" without *current*, or a value that does not fit the field.
@@ -232,7 +238,8 @@ def apply_overrides(config: FullConfig, overrides: Iterable[Override], current: 
             value = copy.deepcopy(getattr(_resolve_parent(current, segments), segments[-1]))
 
         setattr(target_parent, segments[-1], value)
-        logger_inst.i_info(f"Override: {override.path} = {value!r}")
+        if log:
+            logger_inst.i_info(f"Override: {override.path} = {value!r}")
 
     # new values must pass the same checks as code defaults (choice_check etc.) and refresh derived fields
     _rerun_post_init(config)
@@ -470,7 +477,7 @@ def load_resume_state(
     Load a checkpoint and prepare the config of the resumed training.
 
     The checkpoint config is the base; the overrides are applied on top, see merge_config.
-    The name the resume writes its checkpoints under is not part of the config: train.main derives "<name>-resume-<tag>" from
+    The name the resume writes its checkpoints under is not part of the config: train.train derives "<name>-resume-<tag>" from
     `checkpoint_base_name` unless --save_model_name is given, so the loaded checkpoint is never overwritten.
 
     Args:
