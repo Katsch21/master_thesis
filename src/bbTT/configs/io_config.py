@@ -71,7 +71,14 @@ class DataConfig:
 
     dataset_pattern: tuple[str] = (
         "dy_*",
-        "tt_*",
+        # "tt_*", # TODO change this line to "tt_*" for using FullSim and FastSim together
+        "tt_dl_powheg",
+        "tt_sl_powheg",
+        "tt_fh_powheg",
+        #
+        # "tt_dl_fastsim_powheg",
+        # "tt_sl_fastsim_powheg",
+        # "tt_fh_fastsim_powheg",
         "hh_ggf_hbb_htt_kl1_kt1*",
     )  # pattern to find datasets
 
