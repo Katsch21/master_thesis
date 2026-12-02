@@ -1,26 +1,15 @@
-
-"""
-Sum the per-key counts of the ``<era>_{dataset,pid}_sizes.json`` files of a data cache into one table.
-
-The cache lives in ``$CACHE_DIR/<hash>``, the hash defaults to the one of the current ``DataConfig``.
-
-Usage: ``bbtt-sum-sizes --current`` or ``bbtt-sum-sizes [--pid] [--before-cut] [--eras 22pre 22post] [--hash <hash>]``
-"""
-
 from __future__ import annotations
 
 import argparse
 import json
 import os
 import pathlib
-from typing import get_args
 
 import pandas as pd
 
-from bbTT.configs.io_config import ERAS_CHOICE
-from bbTT.tools.cli import parse_args
-
-ERAS: tuple[str, ...] = get_args(ERAS_CHOICE)  # chronological order of the known eras
+from bbTT.cli import ParserBuilder
+from bbTT.data_handling.eras import ERAS, era_order
+from bbTT.tools import render
 
 
 def find_sizes_files(cache_dir: pathlib.Path, kind: str, eras: list[str] | None) -> list[pathlib.Path]:
@@ -40,10 +29,10 @@ def find_sizes_files(cache_dir: pathlib.Path, kind: str, eras: list[str] | None)
     """
     if eras is None:
         eras = [era for era in ERAS if (cache_dir / f"{era}_{kind}_sizes.json").exists()]
-    files = [cache_dir / f"{era}_{kind}_sizes.json" for era in sorted(eras, key=ERAS.index)]
+    files = [cache_dir / f"{era}_{kind}_sizes.json" for era in sorted(eras, key=era_order)]
     missing = [path for path in files if not path.exists()]
     if missing or not files:
-        raise FileNotFoundError(f"no {kind} sizes found in {cache_dir}" + (f", missing: {missing}" if missing else ""))
+        raise FileNotFoundError(f"no {kind} sizes found in {cache_dir}" + (f", missing: {' '.join(path.name for path in missing)}" if missing else ""))
     return files
 
 
@@ -101,6 +90,22 @@ def sum_sizes(files: list[pathlib.Path], before_cut: bool = False) -> pd.DataFra
     return table.rename_axis("key").set_index("category", append=True).swaplevel()
 
 
+def build_parser() -> argparse.ArgumentParser:
+    """
+    Returns:
+        argparse.ArgumentParser: The tool's parser, also read by ``bbtt-help``.
+    """
+    return ParserBuilder(
+        "pid", "before_cut", "eras", "cache_selection",
+        prog="bbtt-sum-sizes",
+        description=(
+            "Sum the per-key counts of the <era>_{dataset,pid}_sizes.json files of a data cache into one table.\n\n"
+            "The cache lives in $CACHE_DIR/<hash>, the hash defaults to the one of the current DataConfig."
+        ),
+        epilog="examples:\n  bbtt-sum-sizes --current\n  bbtt-sum-sizes --pid --eras 22pre 22post\n  bbtt-sum-sizes --before-cut --hash d20a14e52e",
+    ).parser
+
+
 def main(argv: list[str] | None = None) -> int:
     """
     Entry point of ``bbtt-sum-sizes``.
@@ -111,34 +116,29 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         int: Exit code, 0 on success.
     """
-    parser = argparse.ArgumentParser(prog="bbtt-sum-sizes", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--pid", action="store_true", help="sum the process id sizes instead of the dataset sizes")
-    parser.add_argument("--eras", nargs="+", choices=ERAS, help="eras to include, default: all found in the cache")
-    parser.add_argument("--before-cut", action="store_true", help="dataset sizes: count the tree entries instead of the events after the cut")
+    parser = build_parser()
+    args = ParserBuilder.parse(parser, argv)
 
-    cache = parser.add_mutually_exclusive_group()
-    cache.add_argument("--current", action="store_true", help="the cache of the current DataConfig (the default, spelled out)")
-    cache.add_argument("--hash", help="cache hash under $CACHE_DIR instead of the current one")
-
-
-    args = parse_args(parser, argv)
-
-    if args.hash is None:
-        from bbTT.configs.io_config import DataConfig  # imports torch, only needed for the default
+    if args.hash in (None, "current"):
+        from bbTT.configs.io_config import DataConfig  # local import: keeps the bare call (help) fast
 
         args.hash = DataConfig().content_hash()
     cache_dir = pathlib.Path(os.environ["CACHE_DIR"]) / args.hash
-    files = find_sizes_files(cache_dir, kind="pid" if args.pid else "dataset", eras=args.eras)
-    print(f"cache: {cache_dir}")
-
+    kind = "pid" if args.pid else "dataset"
+    try:
+        files = find_sizes_files(cache_dir, kind=kind, eras=args.eras)
+    except FileNotFoundError as error:
+        # a wrong hash or a missing era is an input problem, no traceback needed
+        parser.error(str(error))
     table = sum_sizes(files, before_cut=args.before_cut)
 
     formatters = {column: "{:_}".format for column in table.columns}
     with pd.option_context("display.max_rows", None, "display.width", None):
         if table.index.get_level_values("category").nunique() == 1:  # process ids: no categories
-            print(table.droplevel("category").to_string(formatters=formatters))
+            print(render.table(table.droplevel("category"), f"{kind} sizes of {cache_dir}", formatters=formatters))
         else:
-            print(table.to_string(formatters=formatters))
-            print("\nsubtotals:")
-            print(table.groupby(level="category").sum().sort_values("total", ascending=False).to_string(formatters=formatters))
+            print(render.table(table, f"{kind} sizes of {cache_dir}", formatters=formatters))
+            subtotals = table.groupby(level="category").sum().sort_values("total", ascending=False)
+            print()
+            print(render.table(subtotals, "subtotals per category", formatters=formatters))
     return 0

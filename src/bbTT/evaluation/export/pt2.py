@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import os
 import pathlib
 import sys
@@ -7,9 +8,9 @@ import sys
 import torch
 
 from bbTT.checkpoint.loading import rebuild_checkpoint_information
+from bbTT.checkpoint.paths import export_file_name, resolve_checkpoints
 from bbTT.models.utils.append_layers import ACTIVATION_CHOICE, HEAD_CHOICE, AddActFnToModel, SelectHead
 from bbTT.monitoring.logger.logger import get_logger
-from bbTT.utils.parser import ParserBuilder
 
 logger_inst = get_logger(__name__)
 
@@ -85,7 +86,7 @@ def export_pt2(
     if base_dir is None:
         base_dir = os.environ["MODELS_DIR"]
 
-    dst = (pathlib.Path(base_dir) / f"{name}_fold{fold}").with_suffix(".pt2")
+    dst = pathlib.Path(base_dir) / export_file_name(name, fold)
     torch.export.save(exp,dst)
     return dst
 
@@ -119,25 +120,40 @@ def compare_pt2_with_original(
     return torch.allclose(pt2_output, original_output, atol=atol)
 
 
-def resolve_models_path(path: pathlib.Path, folds) -> tuple[pathlib.Path, pathlib.Path]:
+def run(args: argparse.Namespace) -> int:
     """
-    Small helper to resolve *path* to the model, if only model name is given, look in MODELS_DIR for it, otherwise take given path
-    Returns a tuple of the resolved pt2 path and the original pt path, which is needed to load the original model instance for comparison.
+    Run ``bbtt-export`` with already parsed arguments: export the checkpoints of the given folds to .pt2.
+    The tool parses before it imports this module, so the help and argument errors do not wait for torch.
+
+    Args:
+        args (argparse.Namespace): Arguments of ``bbTT.tools.export.build_parser``.
+
+    Returns:
+        int: Exit code, 0 on success.
     """
-    models_path = pathlib.Path(path)
-    is_only_model_name = len(path.parts) == 1
-    paths = {}
-    for fold in folds:
-        if is_only_model_name:
-            models_root = pathlib.Path(os.environ["MODELS_DIR"])
-            models_path = models_root / f"{models_path.stem}_fold{fold}"
-        paths[fold] = models_path
-    return paths
+    # the consumer must load the graph with the same torch, so make the pair visible in every export log
+    logger_inst.info(f"Export with python {sys.executable} and torch {torch.__version__}")
+    # one checkpoint file per fold of a training name, or the one given file
+    for source in resolve_checkpoints(args.path, args.fold):
+        model_inst, _, fold = rebuild_checkpoint_information(source)
+        logger_inst.info(f"Export fold {fold} with model checkpoint from {source.path}")
+
+        # the export is named like its checkpoint: <name>_fold<k>.pt2
+        dst = export_pt2(
+            model_inst,
+            name=source.name,
+            fold=fold,
+            head=args.head,
+            add_activation=args.add_activation,
+        )
+        logger_inst.info(f"Exported fold {fold} to {dst}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     """
-    Command line entry point (``bbtt-export``): export the checkpoints of the given folds to .pt2.
+    Entry point of ``python -m bbTT.evaluation.export.pt2``, also what ``bbtt-export`` starts under
+    ``EXPORT_PYTHON``: parse the arguments and call :func:`run`.
 
     Args:
         argv (list[str] | None): Arguments without the program name, ``None`` reads ``sys.argv``;
@@ -146,36 +162,9 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         int: Exit code, 0 on success.
     """
-    if argv is None:
-        argv = sys.argv[1:]
-    parser = ParserBuilder(
-        "load_checkpoint",
-        "head",
-        "activation_fn",
-        description="Export a model checkpoint to torch-export (.pt2) with a dynamic batch dimension.",
-        epilog="example:\n  bbtt-export --checkpoint_src my_first_run --fold 0",
-        argv=argv or ["--help"],
-    )
-    args = parser.args
+    from bbTT.tools.export import main as tool_main  # the tool parses, checks and reports argument errors
 
-    # the consumer must load the graph with the same torch, so make the pair visible in every export log
-    logger_inst.info(f"Export with python {sys.executable} and torch {torch.__version__}")
-    paths = resolve_models_path(args.path, args.fold)
-
-    # resolved paths already carry the fold suffix, the export adds it again based on the plain model name
-    for fold, path in paths.items():
-        logger_inst.info(f"Export fold {fold} with model checkpoint from {path}")
-        model_inst, full_cfg = rebuild_checkpoint_information(path.with_suffix(".pt"))
-
-        dst = export_pt2(
-            model_inst,
-            name=args.path.stem,
-            fold=fold,
-            head=args.head,
-            add_activation=args.add_activation,
-        )
-    logger_inst.info(f"Finished exporting models for folds {args.fold} with name {dst}")
-    return 0
+    return tool_main(argv)
 
 
 if __name__ == "__main__":

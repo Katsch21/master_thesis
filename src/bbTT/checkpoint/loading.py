@@ -5,26 +5,11 @@ from typing import Any
 
 import torch
 
-from bbTT.checkpoint.paths import models_dir
+from bbTT.checkpoint.paths import CheckpointSource, checkpoint_fold
 from bbTT.configs.full_config import FullConfig
 from bbTT.evaluation.rebuild_dataclasses import from_dict
 from bbTT.models.register import MODEL_REGISTRY
 from bbTT.utils.utils import CPU_DEVICE
-
-
-def resolve_checkpoint_path(model: str | pathlib.Path, suffix: str | None = None) -> pathlib.Path:
-    """
-    Args:
-        model (str | pathlib.Path): Checkpoint name or path, relative names are looked up in ``MODELS_DIR``.
-        suffix (str | None, optional): Suffix to enforce, e.g. ".pt". Defaults to None.
-
-    Returns:
-        pathlib.Path: Path to the checkpoint file.
-    """
-    p = models_dir() / model
-    if suffix is not None:
-        p = p.with_suffix(suffix)
-    return p
 
 
 def load_checkpoint(path: pathlib.Path) -> dict[str, Any]:
@@ -48,22 +33,23 @@ def load_checkpoint(path: pathlib.Path) -> dict[str, Any]:
     return torch.load(path, map_location=CPU_DEVICE, weights_only=True)
 
 
-def rebuild_checkpoint_information(path: str | pathlib.Path) -> tuple[torch.nn.Module, FullConfig]:
+def rebuild_checkpoint_information(source: CheckpointSource) -> tuple[torch.nn.Module, FullConfig, int]:
     """
     Load a checkpoint and rebuild model and full config from it.
 
     Args:
-        path (str | pathlib.Path): Checkpoint name or path, see ``resolve_checkpoint_path``.
+        source (CheckpointSource): Checkpoint file as resolved by ``paths.resolve_checkpoints``.
 
     Returns:
-        tuple[torch.nn.Module, FullConfig]: Model in eval mode with the checkpoint weights, and the reconstructed config.
+        tuple[torch.nn.Module, FullConfig, int]: Model in eval mode with the checkpoint weights, the reconstructed
+        config, and the fold the checkpoint was trained on (see ``paths.checkpoint_fold``).
     """
-    checkpoint_path = resolve_checkpoint_path(path)
-    checkpoint_inst = load_checkpoint(checkpoint_path)
+    checkpoint_inst = load_checkpoint(source.path)
+    fold = checkpoint_fold(checkpoint_inst, source)
 
     reconstructed_full_config = from_dict(FullConfig, checkpoint_inst["full_config"])
     model_inst = rebuild_model_from_checkpoint(checkpoint_inst, cfg_dataclass=reconstructed_full_config)
-    return model_inst, reconstructed_full_config
+    return model_inst, reconstructed_full_config, fold
 
 
 def rebuild_model_from_checkpoint(checkpoint: dict[str, Any], cfg_dataclass: FullConfig) -> torch.nn.Module:

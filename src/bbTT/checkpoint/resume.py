@@ -5,12 +5,12 @@ import copy
 import dataclasses
 import hashlib
 import pathlib
-import re
 import types
 import typing
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
+from bbTT.checkpoint.paths import checkpoint_fold, resolve_checkpoints
 from bbTT.monitoring.logger.logger import get_logger
 
 if TYPE_CHECKING:
@@ -77,15 +77,6 @@ class ResumeState:
         """
         return f"{base_name}{RESUME_TAG_SEPARATOR}{self.tag}"
 
-def _base_name_of(path: pathlib.Path) -> str:
-    """
-    Args:
-        path (pathlib.Path): Checkpoint file "<name>_fold<k>.pt".
-
-    Returns:
-        str: The "<name>" part, i.e. what --save_model_name was for that run.
-    """
-    return re.sub(r"_fold\d+$", "", path.stem)
 
 # --- override specs -----------------------------------------------------------------------------------------
 # An override is the last truth: it is applied after everything else (code config, checkpoint config).
@@ -448,30 +439,11 @@ def format_overrides(config: Any) -> str:
 # --- loading ------------------------------------------------------------------------------------------------
 
 
-def _fold_of(checkpoint: dict[str, Any], path: pathlib.Path) -> int:
-    """
-    Args:
-        checkpoint (dict[str, Any]): Loaded checkpoint.
-        path (pathlib.Path): File it was loaded from.
-
-    Returns:
-        int: Fold from the checkpoint, or parsed from the file name "<name>_fold<k>.pt" for older checkpoints.
-
-    Raises:
-        ValueError: If neither source yields a fold.
-    """
-    if "fold" in checkpoint:
-        return int(checkpoint["fold"])
-    match = re.search(r"_fold(\d+)$", path.stem)
-    if match is None:
-        raise ValueError(f"cannot determine fold of checkpoint {path}: no 'fold' key and no '_fold<k>' in the name")
-    return int(match.group(1))
-
-
 def load_resume_state(
     checkpoint_name: str | pathlib.Path,
     current_config: FullConfig,
     overrides: Sequence[Override] = (),
+    fold: int | None = None,
 ) -> ResumeState:
     """
     Load a checkpoint and prepare the config of the resumed training.
@@ -481,19 +453,22 @@ def load_resume_state(
     `checkpoint_base_name` unless --save_model_name is given, so the loaded checkpoint is never overwritten.
 
     Args:
-        checkpoint_name (str | pathlib.Path): Checkpoint name or path, see loading.resolve_checkpoint_path.
+        checkpoint_name (str | pathlib.Path): Training name or checkpoint file, see paths.resolve_checkpoints.
         current_config (FullConfig): Config of the running code.
         overrides (Sequence[Override]): Parsed --override arguments, see merge_config.
+        fold (int | None): Fold of the training name to resume, None for the default fold. For a checkpoint
+            file the fold is read from the checkpoint.
 
     Returns:
         ResumeState: Checkpoint, merged config, fold, start iteration and naming tag.
     """
-    from bbTT.checkpoint.loading import load_checkpoint, resolve_checkpoint_path
+    from bbTT.checkpoint.loading import load_checkpoint
     from bbTT.configs.full_config import FullConfig
     from bbTT.evaluation.rebuild_dataclasses import from_dict
 
-    path = resolve_checkpoint_path(checkpoint_name, suffix=".pt")
-    checkpoint = load_checkpoint(path)
+    # a resume continues exactly one fold, so the value resolves to exactly one file
+    (source,) = resolve_checkpoints(checkpoint_name, None if fold is None else [fold])
+    checkpoint = load_checkpoint(source.path)
     base_config = from_dict(FullConfig, checkpoint["full_config"])
 
     merged = merge_config(base=base_config, current=current_config, overrides=overrides)
@@ -503,8 +478,8 @@ def load_resume_state(
     if not keep_criteria:
         logger_inst.i_info("Resume with changed loss: checkpoint criteria (best loss, patience) start fresh")
 
-    fold = _fold_of(checkpoint, path)
-    logger_inst.i_info(f"Resume from {path.name}: fold {fold}, iteration {checkpoint['iteration']}")
+    fold = checkpoint_fold(checkpoint, source)
+    logger_inst.i_info(f"Resume from {source.path.name}: fold {fold}, iteration {checkpoint['iteration']}")
 
     return ResumeState(
         checkpoint=checkpoint,
@@ -513,7 +488,7 @@ def load_resume_state(
         start_iteration=int(checkpoint["iteration"]) + 1,
         tag=tag,
         keep_checkpoint_criteria=keep_criteria,
-        checkpoint_base_name=_base_name_of(path)
+        checkpoint_base_name=source.name,
     )
 
 

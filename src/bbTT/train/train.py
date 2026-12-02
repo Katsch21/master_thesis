@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import sys
 from collections.abc import Sequence
@@ -7,6 +8,7 @@ from collections.abc import Sequence
 import numpy as np
 import torch
 
+from bbTT.checkpoint.paths import sanitize_name
 from bbTT.checkpoint.resume import (
     apply_overrides,
     format_overrides,
@@ -224,6 +226,7 @@ def train(
     save_cache: bool,
     resume: str | None = None,
     overrides: Sequence[str] = (),
+    resume_fold: int | None = None,
     ) -> None:
     """
     Train the configured folds one after another. The tensorboard run carries the config, every fold writes
@@ -241,8 +244,10 @@ def train(
         checkpoint_suffix (str | None): Free text appended to the checkpoint name as "<name>-<suffix>".
         rebuild_cache (bool): Rebuild the event cache instead of reading it.
         save_cache (bool): Write a rebuilt event cache to disk.
-        resume (str | None): Checkpoint to continue from, see checkpoint.resume.load_resume_state.
+        resume (str | None): Training name or checkpoint file to continue from, see checkpoint.resume.load_resume_state.
         overrides (Sequence[str]): Raw --override arguments, "PATH" or "PATH=VALUE", see checkpoint.resume.
+        resume_fold (int | None): Fold of the training name given as *resume*, None for the default fold.
+            Not used for a fresh training, which trains the configured folds.
 
     Raises:
         ValueError: If a fresh training has no *save_model_name*, or an override is invalid.
@@ -255,7 +260,7 @@ def train(
     # full config will be partly overwritten (merged), the overrides are applied last in both branches
     resume_state = None
     if resume is not None:
-        resume_state = load_resume_state(resume, current_config=full_config, overrides=parsed_overrides)
+        resume_state = load_resume_state(resume, current_config=full_config, overrides=parsed_overrides, fold=resume_fold)
         full_config = resume_state.full_config
         # the resume writes next to the original checkpoint, never over it
         if save_model_name is None:
@@ -269,6 +274,12 @@ def train(
     # a readable note next to the hash tag, e.g. what this run tries
     if checkpoint_suffix is not None:
         save_model_name = f"{save_model_name}-{checkpoint_suffix}"
+
+    # the one place a checkpoint name is fixed: no dots, they would be read as a file suffix
+    requested_name = save_model_name
+    save_model_name = sanitize_name(requested_name)
+    if save_model_name != requested_name:
+        logger_inst.i_info(f"Checkpoint name '{requested_name}' contains dots, they are written as 'p'")
 
     logger_inst.i_info(f"Checkpoints are written under '{save_model_name}'")
 
@@ -357,9 +368,39 @@ def train(
     finally:
         tensorboard_writer.close()
 
+def run(args: argparse.Namespace) -> int:
+    """
+    Run ``bbtt-train`` with already parsed arguments. The tool parses before it imports this module,
+    so the help and argument errors do not wait for torch.
+
+    Args:
+        args (argparse.Namespace): Arguments of ``bbTT.tools.train.build_parser``.
+
+    Returns:
+        int: Exit code, 0 on success.
+    """
+    # print every possible overwrite option
+    if args.list_overrides:
+        print(format_overrides(FullConfig()))
+        return 0
+
+    train(
+        rebuild_cache=args.rebuild_cache,
+        save_cache=args.save_cache,
+        tensorboard_name=args.tensorboard_name,
+        checkpoint_suffix=args.checkpoint_suffix,
+        save_model_name=args.save_model_name,
+        resume=args.resume,
+        overrides=args.overrides,
+        # tools.train.main made sure there is at most one fold and only together with --resume
+        resume_fold=args.fold[0] if args.fold else None,
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """
-    Command line entry point (``bbtt-train``): parse the arguments and run :func:`train`.
+    Entry point of ``python -m bbTT.train.train``: parse the arguments and call :func:`run`.
 
     Args:
         argv (list[str] | None): Arguments without the program name, ``None`` reads ``sys.argv``;
@@ -368,41 +409,9 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         int: Exit code, 0 on success.
     """
-    from bbTT.utils.parser import ParserBuilder
+    from bbTT.tools.train import main as tool_main  # the tool parses, checks and reports argument errors
 
-    if argv is None:
-        argv = sys.argv[1:]
-    parser = ParserBuilder(
-        "tensorboard",
-        "save_model_name",
-        "cache",
-        "resume",
-        description="Train the HH -> bbtautau DNN with the configuration in bbTT/configs.",
-        epilog=(
-            "examples:\n"
-            "  bbtt-train -tn my_first_run -sn my_first_run -rc\n"
-            "  bbtt-train -tn my_first_run -r my_first_run_fold0 -o training_config.max_train_iteration -cs longer\n"
-            "  bbtt-train -tn scan_lr3e-3 -sn scan_lr3e-3 -o optimizer_config.lr=3e-3 scheduler_config.half_cosine.T_max=19900"
-            "\nto see all overwrite add --list-overrides"
-        ),
-        argv=argv or ["--help"],
-    )
-
-    # print every possible overwrite option
-    if parser.args.list_overrides:
-        print(format_overrides(FullConfig()))
-        return 0
-
-    train(
-        rebuild_cache=parser.args.rebuild_cache,
-        save_cache=parser.args.save_cache,
-        tensorboard_name=parser.args.tensorboard_name,
-        checkpoint_suffix=parser.args.checkpoint_suffix,
-        save_model_name=parser.args.save_model_name,
-        resume=parser.args.resume,
-        overrides=parser.args.overrides,
-    )
-    return 0
+    return tool_main(argv)
 
 
 if __name__ == "__main__":

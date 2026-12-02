@@ -1,16 +1,11 @@
-"""
-Export a trained checkpoint to torch-export (.pt2) with a dynamic batch dimension, one file per fold.
-
-With ``EXPORT_PYTHON`` set in config.sh the export runs under that interpreter (after sourcing ``EXPORT_SETUP``
-if set), so the graph is written by the torch version of the framework that will load it.
-
-Usage: ``bbtt-export --checkpoint_src my_run --fold 0,1,2`` (options: ``--head``, ``--add_activation``).
-"""
 from __future__ import annotations
 
+import argparse
 import os
 import pathlib
 import sys
+
+from bbTT.cli import ParserBuilder
 
 EXPORT_MODULE = "bbTT.evaluation.export.pt2"
 REEXEC_MARKER = "BBTT_EXPORT_REEXEC"  # set in the child so it never re-execs again
@@ -42,6 +37,27 @@ def exec_under_export_python(argv: list[str], python: str, setup: str | None) ->
         os.execve(python, [python, "-m", EXPORT_MODULE, *argv], env)
 
 
+def build_parser() -> argparse.ArgumentParser:
+    """
+    Returns:
+        argparse.ArgumentParser: The tool's parser; ``bbTT.evaluation.export.pt2.main`` parses with it.
+    """
+    return ParserBuilder(
+        "load_checkpoint", "head", "add_activation",
+        prog="bbtt-export",
+        description=(
+            "Export a trained checkpoint to torch-export (.pt2) with a dynamic batch dimension, one file per fold.\n\n"
+            "With EXPORT_PYTHON set in config.sh the export runs under that interpreter (after sourcing EXPORT_SETUP if set), so the graph is written by the torch version of the framework that will load it."
+        ),
+        epilog=(
+            "the export is named like its checkpoint: ${MODELS_DIR}/<name>_fold<k>.pt2\n"
+            "examples:\n"
+            "  bbtt-export -c_src my_first_run --fold 0,1      # training name, one export per fold\n"
+            "  bbtt-export -c_src my_first_run_fold0.pt        # one checkpoint file"
+        ),
+    ).parser
+
+
 def main(argv: list[str] | None = None) -> int:
     """
     Entry point of ``bbtt-export``; the export logic stays in ``bbTT.evaluation.export.pt2``.
@@ -55,12 +71,22 @@ def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
 
+    # parse first, in this interpreter: the help and argument errors need neither torch nor the switch
+    parser = build_parser()
+    args = ParserBuilder.parse(parser, argv)
+    if args.path is None:
+        parser.error("--checkpoint_src/-c_src is required")
+
     export_python = os.environ.get("EXPORT_PYTHON", "")
     is_other_interpreter = bool(export_python) and pathlib.Path(export_python).resolve() != pathlib.Path(sys.executable).resolve()
-    if argv and is_other_interpreter and not os.environ.get(REEXEC_MARKER):
-        # a bare call shows the help in this interpreter, the real export switches
+    if is_other_interpreter and not os.environ.get(REEXEC_MARKER):
+        # the other interpreter runs pt2.main, which comes back here with the marker set
         exec_under_export_python(argv, python=export_python, setup=os.environ.get("EXPORT_SETUP") or None)
 
-    from bbTT.evaluation.export.pt2 import main as export_main  # local import: torch, only needed to run
+    from bbTT.checkpoint.paths import CheckpointNotFoundError
+    from bbTT.evaluation.export.pt2 import run  # local import: torch, only needed to run
 
-    return export_main(argv)
+    try:
+        return run(args)
+    except CheckpointNotFoundError as error:
+        parser.error(str(error))

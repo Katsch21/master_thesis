@@ -16,7 +16,8 @@ where = ["src"]
 # Ignore specific files
 exclude = [
     "src/bbTT/monitoring/logger/logger.py", # reason: most settings are unused
-    "src/bbTT/utils/parser.py", # reason: uses a lot of building blocks that are loaded dynamically
+    "src/bbTT/cli/flags.py", # reason: flags are resolved by name through the ParserBuilder registry
+    "src/bbTT/cli/groups.py", # reason: groups are resolved by name through the ParserBuilder registry
     "src/bbTT/utils/utils.py"
 ]
 

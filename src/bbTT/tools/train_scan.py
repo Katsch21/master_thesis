@@ -1,8 +1,3 @@
-"""
-Run a series of trainings that differ in config overrides: a grid, explicit points or a scan file, one after another.
-
-Usage: ``bbtt-train-scan -sn lrscan --scan optimizer_config.lr=1e-3,3e-3 --scan optimizer_config.adamw.weight_decay=1e-1,1e-2 --dry-run``
-"""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +10,8 @@ import shlex
 from collections.abc import Sequence
 from typing import Any
 
-from bbTT.tools.cli import parse_args
+from bbTT.checkpoint.paths import sanitize_name
+from bbTT.cli import ParserBuilder
 
 Point = dict[str, str]  # override path -> value, both as typed on the command line
 
@@ -30,7 +26,8 @@ class Run:
     Args:
         point (Point): Scanned overrides of the run.
         tensorboard_name (str): Tensorboard name, ``<base>-<tag>``.
-        save_model_name (str): Checkpoint name handed to the training, ``<base>-<tag>``.
+        save_model_name (str): Checkpoint name handed to the training, ``<base>-<tag>`` without dots
+            (see ``sanitize_name``), so it is the name that ends up on disk.
         overrides (list[str]): Shared overrides followed by the ones of the point, ``PATH=VALUE``.
         rebuild_cache (bool): Whether this run rebuilds the event cache, see :func:`resolve_cache_hashes`.
     """
@@ -179,12 +176,20 @@ def load_scan_file(path: pathlib.Path) -> tuple[list[Point], list[str]]:
     if unknown:
         raise ValueError(f"scan file '{path}': unknown keys {sorted(unknown)}, expected 'grid', 'points', 'overrides'")
 
+    # the layout is checked up front: a wrong type would otherwise surface as an AttributeError below
+    raw_points = content.get("points", [])
+    for key in ("grid", "overrides"):
+        if not isinstance(content.get(key, {}), dict):
+            raise ValueError(f"scan file '{path}': '{key}' must be an object of PATH: value(s)")
+    if not isinstance(raw_points, list) or not all(isinstance(point, dict) for point in raw_points):
+        raise ValueError(f"scan file '{path}': 'points' must be a list of objects with PATH: value")
+
     grid: dict[str, list[str]] = {}
     for key, values in content.get("grid", {}).items():
         if not isinstance(values, list) or not values:
             raise ValueError(f"scan file '{path}': grid entry '{key}' must be a non-empty list of values")
         grid[key] = [str(value) for value in values]
-    points = grid_points(grid) + [{key: str(value) for key, value in point.items()} for point in content.get("points", [])]
+    points = grid_points(grid) + [{key: str(value) for key, value in point.items()} for point in raw_points]
     overrides = [f"{key}={value}" for key, value in content.get("overrides", {}).items()]
     return points, overrides
 
@@ -229,7 +234,8 @@ def build_runs(points: Sequence[Point], save_model_base: str, tensorboard_base: 
         if not point:
             raise ValueError("a point without overrides was given, every point needs at least one PATH=VALUE")
         tag = point_tag(point)
-        save_model_name = f"{save_model_base}-{tag}"
+        # sanitized here already: the collision check below must compare the names as they end up on disk
+        save_model_name = sanitize_name(f"{save_model_base}-{tag}")
         points_by_name.setdefault(save_model_name, []).append(point)
         runs.append(
             Run(
@@ -315,6 +321,29 @@ def train_command(run: Run, extra: Sequence[str]) -> list[str]:
     return ["bbtt-train", "-tn", run.tensorboard_name, "-sn", run.save_model_name, *extra, *rebuild, "-o", *run.overrides]
 
 
+def build_parser() -> argparse.ArgumentParser:
+    """
+    Returns:
+        argparse.ArgumentParser: The tool's parser, also read by ``bbtt-help``.
+    """
+    return ParserBuilder(
+        "tensorboard_name", "checkpoint_naming", "cache", "override", "scan_sources", "dry_run", "print_commands",
+        prog="bbtt-train-scan",
+        description="Run a series of trainings that differ in config overrides: a grid, explicit points or a scan file, one after another.",
+        epilog=(
+            "scan semantics:\n"
+            "  -sn/-tn are base names, every point gets '<base>-<tag>' with the tag built from its scanned values;\n"
+            "  two points with the same name are an error. -o overrides are shared by all points, applied first.\n"
+            "  -rc rebuilds the event cache once per data config (the first point of each), the others read it;\n"
+            "  with --print-commands run that first command before the others.\n"
+            "examples:\n"
+            "  bbtt-train-scan -sn lrscan --scan optimizer_config.lr=1e-3,3e-3 --dry-run\n"
+            "  bbtt-train-scan -sn lrscan --point optimizer_config.lr=1e-3 scheduler_config.half_cosine.T_max=5000 -o training_config.seed=1\n"
+            "  bbtt-train-scan -sn lrscan --file scan.json --print-commands"
+        ),
+    ).parser
+
+
 def main(argv: list[str] | None = None) -> int:
     """
     Entry point of ``bbtt-train-scan``.
@@ -325,19 +354,10 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         int: Exit code, 0 on success; the first failing point aborts the scan with its exception.
     """
-    parser = argparse.ArgumentParser(prog="bbtt-train-scan", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--save_model_name", "-sn", required=True, help="base name, every point gets '<name>-<tag>' with the tag built from its scanned values; two points with the same name are an error")
-    parser.add_argument("--tensorboard_name", "-tn", default=None, help="base tensorboard name, same scheme (default: the checkpoint base name)")
-    parser.add_argument("--scan", action="append", default=[], metavar="PATH=V1,V2,...", help="values of one path, repeat for more paths; the points are the cartesian product. Commas inside brackets belong to the value: 'a.b=(1,2),(3,4)'")
-    parser.add_argument("--point", action="append", nargs="+", default=[], metavar="PATH=VALUE", help="one explicit point (several PATH=VALUE), repeat for more; added to the grid points")
-    parser.add_argument("--file", type=pathlib.Path, default=None, help="scan file with 'grid', 'points' and 'overrides' (json)")
-    parser.add_argument("--override", "-o", dest="overrides", nargs="*", default=[], metavar="PATH=VALUE", help="overrides shared by all points, applied first")
-    parser.add_argument("--checkpoint_suffix", "-cs", default=None, help="passed through to every training")
-    parser.add_argument("--rebuild_cache", "-rc", action="store_true", help="rebuild the event cache once: only the first point of every data config rebuilds, the others read it. With --print-commands run that first command before the others")
-    parser.add_argument("--no_save_cache", "-ns", action="store_true", help="passed through to every training")
-    parser.add_argument("--dry-run", action="store_true", help="validate and list the points and their run names, train nothing")
-    parser.add_argument("--print-commands", action="store_true", help="validate and print one bbtt-train call per point (e.g. for a batch system), train nothing")
-    args = parse_args(parser, argv)
+    parser = build_parser()
+    args = ParserBuilder.parse(parser, argv)
+    if args.save_model_name is None:
+        parser.error("--save_model_name/-sn is required: the base name of the scan")
 
     # every input problem is reported by the parser before anything is trained
     try:
@@ -357,13 +377,13 @@ def main(argv: list[str] | None = None) -> int:
         mark_cache_rebuilds(runs, cache_hashes)
 
     if args.print_commands:
-        extra = (["-cs", args.checkpoint_suffix] if args.checkpoint_suffix else []) + (["-ns"] if args.no_save_cache else [])
+        extra = (["-cs", args.checkpoint_suffix] if args.checkpoint_suffix else []) + ([] if args.save_cache else ["-ns"])
         for run in runs:
             print(shlex.join(train_command(run, extra)))
         return 0
 
     # the names as they end up on disk: the training appends the suffix to the checkpoint name
-    suffix = f"-{args.checkpoint_suffix}" if args.checkpoint_suffix else ""
+    suffix = sanitize_name(f"-{args.checkpoint_suffix}") if args.checkpoint_suffix else ""
     width = max(len(run.save_model_name) for run in runs) + len(suffix)
     print(f"{len(runs)} points, shared overrides: {' '.join(fixed) or 'none'}")
     for index, run in enumerate(runs, start=1):
@@ -382,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
             save_model_name=run.save_model_name,
             checkpoint_suffix=args.checkpoint_suffix,
             rebuild_cache=run.rebuild_cache,
-            save_cache=not args.no_save_cache,
+            save_cache=args.save_cache,
             overrides=run.overrides,
         )
     return 0

@@ -1,8 +1,3 @@
-"""
-Show the cache hash of the current ``DataConfig`` and the entries it is computed from.
-
-Usage: ``bbtt-config-hash --current`` or ``bbtt-config-hash --entries`` to see why the hash is what it is.
-"""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +5,20 @@ import json
 import os
 import pathlib
 
-from bbTT.tools.cli import parse_args
+from bbTT.cli import ParserBuilder
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """
+    Returns:
+        argparse.ArgumentParser: The tool's parser, also read by ``bbtt-help``.
+    """
+    return ParserBuilder(
+        "current", "entries",
+        prog="bbtt-config-hash",
+        description="Show the cache hash of the current DataConfig and the entries it is computed from.",
+        epilog="examples:\n  bbtt-config-hash --current\n  bbtt-config-hash --entries   # why the hash is what it is",
+    ).parser
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,10 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         int: Exit code, 0 on success.
     """
-    parser = argparse.ArgumentParser(prog="bbtt-config-hash", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--current", action="store_true", help="print the hash and whether its cache exists")
-    parser.add_argument("--entries", action="store_true", help="also print the cache entries the hash is computed from (json)")
-    args = parse_args(parser, argv)
+    args = ParserBuilder.parse(build_parser(), argv)
 
     from bbTT.configs.io_config import DataConfig  # local import: keeps the bare call (help) fast
 

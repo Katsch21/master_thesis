@@ -1,40 +1,34 @@
-"""
-Show what a checkpoint holds: training state, optimizer and scheduler state, and its config, optionally diffed.
-
-Usage: ``bbtt-checkpoint-info my_run --fold 0`` or ``bbtt-checkpoint-info my_run --fold 0 --diff current``.
-"""
 from __future__ import annotations
 
 import argparse
 import dataclasses
 import json
+import os
 import pathlib
 from typing import Any
 
 import pandas as pd
 
-from bbTT.tools.cli import parse_args
+from bbTT.checkpoint.paths import CheckpointNotFoundError, CheckpointSource, checkpoint_fold, resolve_checkpoints
+from bbTT.cli import ParserBuilder
+from bbTT.tools import render
 
 MISSING = "-"  # shown for a config field one side does not have
 
 
-def load_checkpoint(name: str, fold: int) -> tuple[pathlib.Path, dict[str, Any]]:
+def load_checkpoint(path: pathlib.Path) -> dict[str, Any]:
     """
-    Load the checkpoint dict of a training, data only (``weights_only=True``).
+    Load a checkpoint dict, data only (``weights_only=True``).
 
     Args:
-        name (str): Training name as given to ``--save_model_name``.
-        fold (int): Fold of the checkpoint.
+        path (pathlib.Path): Checkpoint file, see ``paths.resolve_checkpoints``.
 
     Returns:
-        tuple[pathlib.Path, dict[str, Any]]: Resolved path and the checkpoint as written by ``CheckPoint._write``.
+        dict[str, Any]: The checkpoint as written by ``CheckPoint._write``.
     """
-    import torch
+    import torch  # local import: keeps the bare call (help) fast
 
-    from bbTT.checkpoint.paths import checkpoint_path
-
-    path = checkpoint_path(name, fold)
-    return path, torch.load(path, map_location="cpu", weights_only=True)
+    return torch.load(path, map_location="cpu", weights_only=True)
 
 
 def stringify_keys(tree: Any) -> Any:
@@ -111,8 +105,8 @@ def format_config(config: dict[str, Any]) -> str:
     for name, sub_config in stringify_keys(config).items():
         settings = flatten(sub_config) if sub_config else {}
         width = max((len(key) for key in settings), default=0)
-        lines = [f"  {key:<{width}}  {value}" for key, value in settings.items()] or ["  (empty)"]
-        blocks.append("\n".join([f"[{name}]", *lines]))
+        lines = [f"{key:<{width}}  {value}" for key, value in settings.items()] or ["(empty)"]
+        blocks.append(render.block(name, lines))
     return "\n\n".join(blocks)
 
 
@@ -172,6 +166,71 @@ def optimizer_summary(checkpoint: dict[str, Any]) -> tuple[pd.DataFrame, dict[st
     return table, flat
 
 
+def build_parser() -> argparse.ArgumentParser:
+    """
+    Returns:
+        argparse.ArgumentParser: The tool's parser, also read by ``bbtt-help``.
+    """
+    return ParserBuilder(
+        "ls", "load_checkpoint", "optimizer", "config", "diff",
+        prog="bbtt-checkpoint-info",
+        description="Show what a checkpoint holds: training state, optimizer and scheduler state, and its config, optionally diffed.",
+        epilog=(
+            "examples:\n"
+            "  bbtt-checkpoint-info --ls                         # the trainings that can be named with -c_src\n"
+            "  bbtt-checkpoint-info -c_src my_run --fold 0\n"
+            "  bbtt-checkpoint-info -c_src my_run --fold 0,1 --optimizer\n"
+            "  bbtt-checkpoint-info -c_src my_run --fold 0 --diff current\n"
+            "  bbtt-checkpoint-info -c_src my_run --fold 0 --diff other_run:1\n"
+            "  bbtt-checkpoint-info -c_src /abs/dir/my_run_fold0.pt"
+        ),
+    ).parser
+
+
+def report(source: CheckpointSource, args: argparse.Namespace) -> None:
+    """
+    Print the report of one checkpoint.
+
+    Args:
+        source (CheckpointSource): Checkpoint file, see ``paths.resolve_checkpoints``.
+        args (argparse.Namespace): Parsed arguments (``optimizer``, ``config``, ``diff``).
+
+    Raises:
+        CheckpointNotFoundError: If the checkpoint named by ``--diff`` does not exist.
+    """
+    path, checkpoint = source.path, load_checkpoint(source.path)
+    # reports a --fold that disagrees with the checkpoint, the summary below shows the checkpoint's fold
+    fold = checkpoint_fold(checkpoint, source)
+    summary = training_summary(path, checkpoint)
+    print(render.block(f"checkpoint {path.name}", [f"{label:<22} {value}" for label, value in summary.items()]))
+
+    with pd.option_context("display.max_rows", None, "display.width", None, "display.max_colwidth", None):
+        if args.optimizer:
+            groups, scheduler = optimizer_summary(checkpoint)
+            print()
+            print(render.table(groups, "optimizer param groups"))
+            print()
+            print(render.block("scheduler state", [f"{key:<30} {value}" for key, value in scheduler.items()]))
+
+        if args.config:
+            print()
+            print(format_config(checkpoint["full_config"]))
+
+        if args.diff is not None:
+            if args.diff == "current":
+                from bbTT.configs.full_config import FullConfig
+
+                other, other_label = dataclasses.asdict(FullConfig()), "current config"
+            else:
+                # "name[:fold]", without a fold the one of the reported checkpoint; only its config is read
+                other_name, _, other_fold = args.diff.partition(":")
+                (other_source,) = resolve_checkpoints(other_name, [int(other_fold) if other_fold else fold])
+                other, other_label = load_checkpoint(other_source.path)["full_config"], str(other_source.path)
+            diff = config_diff(checkpoint["full_config"], other).rename(columns={"left": path.name, "right": other_label})
+            print()
+            print(render.table(diff, "config diff, fields that differ"))
+
+
 def main(argv: list[str] | None = None) -> int:
     """
     Entry point of ``bbtt-checkpoint-info``.
@@ -182,41 +241,24 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         int: Exit code, 0 on success.
     """
-    parser = argparse.ArgumentParser(prog="bbtt-checkpoint-info", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("name", help="training name (--save_model_name), resolved via checkpoint_path in $MODELS_DIR")
-    parser.add_argument("--fold", type=int, required=True, help="fold of the checkpoint")
-    parser.add_argument("--optimizer", action="store_true", help="also show optimizer param groups and scheduler state")
-    parser.add_argument("--config", action="store_true", help="also list the stored full_config, one block per sub config")
-    parser.add_argument("--diff", metavar="OTHER", help="fields that differ from OTHER: 'current' (FullConfig()) or another checkpoint 'name[:fold]'")
-    args = parse_args(parser, argv)
+    parser = build_parser()
+    args = ParserBuilder.parse(parser, argv)
+    if args.ls:
+        # the overview of bbtt-models, to see what can be named with -c_src
+        from bbTT.tools.models import overview
 
-    path, checkpoint = load_checkpoint(args.name, args.fold)
-    for label, value in training_summary(path, checkpoint).items():
-        print(f"{label:<22} {value}")
-
-    with pd.option_context("display.max_rows", None, "display.width", None, "display.max_colwidth", None):
-        if args.optimizer:
-            groups, scheduler = optimizer_summary(checkpoint)
-            print("\noptimizer param groups:")
-            print(groups.to_string())
-            print("\nscheduler state:")
-            for key, value in scheduler.items():
-                print(f"  {key:<30} {value}")
-
-        if args.config:
-            print("\nfull_config:\n")
-            print(format_config(checkpoint["full_config"]))
-
-        if args.diff is not None:
-            if args.diff == "current":
-                from bbTT.configs.full_config import FullConfig
-
-                other, other_label = dataclasses.asdict(FullConfig()), "current config"
-            else:
-                other_name, _, other_fold = args.diff.partition(":")
-                other_path, other_checkpoint = load_checkpoint(other_name, int(other_fold) if other_fold else args.fold)
-                other, other_label = other_checkpoint["full_config"], str(other_path)
-            diff = config_diff(checkpoint["full_config"], other).rename(columns={"left": path.name, "right": other_label})
-            print(f"\nconfig diff ({len(diff)} fields differ):")
-            print(diff.to_string() if len(diff) else "  none")
+        models_dir = pathlib.Path(os.environ["MODELS_DIR"])
+        with pd.option_context("display.max_rows", None, "display.width", None, "display.max_colwidth", None):
+            print(render.table(overview(models_dir), f"trainings in {models_dir}"))
+        return 0
+    if args.path is None:
+        parser.error("--checkpoint_src/-c_src is required (or --ls to list the trainings)")
+    # the checkpoint is named like for export/evaluate: a training name with one file per fold, or a file
+    try:
+        for index, source in enumerate(resolve_checkpoints(args.path, args.fold)):
+            if index:
+                print()
+            report(source, args)
+    except CheckpointNotFoundError as error:
+        parser.error(str(error))
     return 0

@@ -1,15 +1,23 @@
-"""
-Start tensorboard on ``$TENSORBOARD_DIR``, optionally only for the runs whose name contains a filter.
-
-Usage: ``bbtt-tb --all`` or ``bbtt-tb --filter monitoring_v2 --port 6007``.
-"""
 from __future__ import annotations
 
 import argparse
 import os
 import pathlib
 
-from bbTT.tools.cli import parse_args
+from bbTT.cli import ParserBuilder
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """
+    Returns:
+        argparse.ArgumentParser: The tool's parser, also read by ``bbtt-help``.
+    """
+    return ParserBuilder(
+        "tb_selection", "port", "bind_all",
+        prog="bbtt-tb",
+        description="Start tensorboard on $TENSORBOARD_DIR, optionally only for the runs whose name contains a filter.",
+        epilog="examples:\n  bbtt-tb --all\n  bbtt-tb --filter monitoring_v2 --port 6007",
+    ).parser
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -22,13 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         int: Exit code, only reached on an error before tensorboard starts.
     """
-    parser = argparse.ArgumentParser(prog="bbtt-tb", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    what = parser.add_mutually_exclusive_group(required=True)
-    what.add_argument("--all", action="store_true", help="serve every run in $TENSORBOARD_DIR")
-    what.add_argument("--filter", metavar="TEXT", help="serve only the runs whose directory name contains TEXT")
-    parser.add_argument("--port", type=int, default=6006, help="port tensorboard listens on (default 6006)")
-    parser.add_argument("--bind-all", action="store_true", help="listen on all interfaces instead of localhost only")
-    args = parse_args(parser, argv)
+    parser = build_parser()
+    args = ParserBuilder.parse(parser, argv)
 
     tensorboard_dir = pathlib.Path(os.environ["TENSORBOARD_DIR"])
     command = ["tensorboard", "--port", str(args.port)]

@@ -173,17 +173,18 @@ def main(**kwargs):
 
 
 if __name__ == "__main__":
-    from bbTT.utils.parser import ParserBuilder
+    from bbTT.cli import ParserBuilder
 
-    parser = ParserBuilder(
-        "tensorboard",
+    builder = ParserBuilder(
+        "tensorboard_name",
         "cache",
         description="Compare sampling strategies on the training data.",
         epilog="example:\n  python src/bbTT/experiments/compare_sampler.py -tn sampler_test",
     )
+    args = ParserBuilder.parse(builder.parser)
 
     main(
-        rebuild_cache=parser.args.rebuild_cache,
-        save_cache=parser.args.save_cache,
-        tensorboard_name=parser.args.tensorboard_name,
+        rebuild_cache=args.rebuild_cache,
+        save_cache=args.save_cache,
+        tensorboard_name=args.tensorboard_name,
     )

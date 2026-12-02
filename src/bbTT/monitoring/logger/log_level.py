@@ -30,6 +30,16 @@ _BG_ORANGE =     "\x1b[48;5;208m"  # bright orange
 _BG_YELLOW_FG_RED = "\x1b[31;43m"  # bright yellow background with red foreground
 
 
+# foreground colors by name, for other text output (tool tables) that wants the same colors as the logs
+FOREGROUND = {
+    "red": _FG_RED,
+    "green": _FG_GREEN,
+    "yellow": _FG_YELLOW,
+    "blue": _FG_BLUE,
+    "magenta": _FG_MAGENTA,
+    "cyan": _FG_CYAN,
+}
+
 # log level colors, needs to be the same name as the level name registered in get_logger
 STANDARD_LEVEL_COLORS = {
     "CRITICAL" : _BG_MAGENTA,

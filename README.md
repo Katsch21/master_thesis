@@ -94,9 +94,10 @@ share one definition of "improvement".
 A training can be continued from its checkpoint. Only the fold of the checkpoint is trained and the checkpoint
 config is used, not the one in the code:
 ```bash
-bbtt-train -tn my_first_run -r my_first_run_fold0
+bbtt-train -tn my_first_run -r my_first_run --fold 0
+bbtt-train -tn my_first_run -r my_first_run_fold0.pt   # the same checkpoint, given as file
 ```
-`-r` takes a name looked up in `MODELS_DIR` or a full path.
+`-r` names a checkpoint like `--checkpoint_src` does, see [Naming a checkpoint](#naming-a-checkpoint).
 
 The resumed run writes under its own name, `<name>-resume-<hash>`, for both checkpoint and tensorboard; the
 original checkpoint is never overwritten and stays an anchor for further experiments.
@@ -107,9 +108,9 @@ To take single values from the current code config instead of the checkpoint, na
 paths. A whole sub config works as well:
 ```bash
 # train longer than the checkpoint config says
-bbtt-train -tn my_first_run -r my_first_run_fold0 -o training_config.max_train_iteration
+bbtt-train -tn my_first_run -r my_first_run --fold 0 -o training_config.max_train_iteration
 # replace the whole monitoring settings
-bbtt-train -tn my_first_run -r my_first_run_fold0 -o record_config
+bbtt-train -tn my_first_run -r my_first_run --fold 0 -o record_config
 ```
 `--list-overrides` prints every path `-o` accepts together with its current code value and exits.
 Some paths are protected and cannot be overridden: `model_building_config` defines the architecture the
@@ -190,13 +191,28 @@ batch system. With `-rc` only the first point of every data config rebuilds the 
 when the printed commands run in parallel, run that first command before the others.
 A failing training aborts the scan.
 
+### Naming a checkpoint
+`--checkpoint_src` (`bbtt-evaluate`, `bbtt-export`, `bbtt-checkpoint-info`) and `--resume` (`bbtt-train`) read
+their value the same way:
+
+| value | meaning |
+|---|---|
+| `my_first_run` | training name: `${MODELS_DIR}/my_first_run_fold<k>.pt` for every fold of `--fold` (default fold 0) |
+| `my_first_run_fold0.pt` | one checkpoint file in `${MODELS_DIR}` |
+| `/some/dir/my_first_run_fold0.pt` | exactly this file |
+
+A value ending in `.pt` is a file, everything else a training name. A file brings its own fold (stored in the
+checkpoint); a differing `--fold` is reported and ignored. Dots in a training name are written as `p`
+(`weight_decay0.1` -> `weight_decay0p1`), when the checkpoint is written and when it is looked up.
+
 ### Evaluate your model
 A trained model is saved in a checkpoint.
 To evaluate it on either "test", "training" or "validation" set use `bbtt-evaluate`.
-Scores are saved to `${EVALUATION_DIR}/<save_dst>.pt`.
+Every fold is evaluated by its own checkpoint. Scores are saved to
+`<save_dst>/<data hash>_<name>_fold<k>_<split>.pt`, one file per fold and split. `--save_dst` is a directory: relative paths are placed in `${EVALUATION_DIR}` (the default), absolute paths are used as is.
 
 ```bash
-bbtt-evaluate --checkpoint_src "${MODELS_DIR}/my_first_run_fold0.pt" --fold 0 --evaluate_on test --batch_size 4096 --save_dst my_first_run
+bbtt-evaluate --checkpoint_src my_first_run --fold 0,1,2 --evaluate_on test --batch_size 4096 --save_dst my_first_run  # -> ${EVALUATION_DIR}/my_first_run/<data hash>_my_first_run_fold0_test.pt, ..._fold1_test.pt, ..._fold2_test.pt
 ```
 `--fold` and `--evaluate_on` accept comma separated lists, e.g. `--fold 0,1,2`. `--num_threads` limits the torch
 threads if the machine is shared.
@@ -205,10 +221,11 @@ threads if the machine is shared.
 
 Export a checkpoint to torch-export (`.pt2`) with a dynamic batch dimension.
 This is necessary when running the model with "Columnflow".
-A bare name is looked up in `MODELS_DIR`, but full path is also supported.
+The export is written next to the checkpoints as `${MODELS_DIR}/<name>_fold<k>.pt2`.
 
 ```bash
-bbtt-export --checkpoint_src my_first_run --fold 0
+bbtt-export --checkpoint_src my_first_run --fold 0,1
+bbtt-export --checkpoint_src my_first_run_fold0.pt
 ```
 A model's forward always returns logits; the heads it offers (`logits`, `probabilities`, and `binned` for binned
 models, see `BaseModel.HEADS`) are mappings of them. `--head` selects which one the exported graph returns
