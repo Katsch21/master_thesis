@@ -23,7 +23,7 @@ class CosineAnnealingLRConfig:
 @dataclass
 class HalfCosineLRConfig:
     # modification of cosine annealing, cosine decay that stays at eta_min instead of rising again
-    T_max: int = 16500  # iterations of the half wave, counted from the end of the warm-up
+    T_max: int = 30000  # iterations of the half wave, counted from the end of the warm-up
     eta_min: float = 1e-5  # absolute learning rate reached after T_max and kept from then on
 
 

@@ -11,7 +11,7 @@ OPTIMIZER_CHOICE = Literal["adamw"]
 @dataclass
 class ADAMWConfig:
     # weight decay lambda as in Loshchilov & Hutter (AdamW): per-step shrink at full learning rate
-    weight_decay: float = 1e-1 # number is set for decoupling false
+    weight_decay: float = 3e-1 # number is set for decoupling false
     decouple_weight_decay_from_lr: bool = False  # if true, decoupled weight decay with lr, as in AdamW
 
     # decay rates (beta1, beta2) of the running averages of the gradient and of its square - Marcel: (0.9, 0.98)
@@ -21,7 +21,7 @@ class ADAMWConfig:
 
 @dataclass
 class OptimizerConfig:
-    lr: float = 3e-3  # start learning rate
+    lr: float = 2.4e-3  # start learning rate
     optimizer_choice: OPTIMIZER_CHOICE = "adamw"
 
     # upper bound of the L2 norm of the whole gradient (all parameters as one vector) - Marcel: 1.5
