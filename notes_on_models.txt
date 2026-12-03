@@ -1,77 +1,72 @@
-notes on new models, start nov 24
-# ------------------------------------------------------------
-First: Find good training setup
-# ------------------------------------------------------------
-# vary lr and warmup
-era22_23_cos2_scheduler
-    --> baseline which works well
-    --> lr = half_cosine; T_max: int = 16500; eta_min: float = 1e-5
-    --> warmup_choice = cos, warmup_iterations: int = 100
---> actually better than all versions wich different half_cosine shape
-
-22_23_cos2_longer_warmup
-    --> lr = half_cosine; T_max: int = 16500; eta_min: float = 1e-5
-    --> warmup_choice = cos, warmup_iterations: int = 200
-
-22_23_cos2_smaller_minlr
-    --> min lr = 1e-3
---> loss much larger than for baseline; and also diverges
-
-22_23_cos2_longer_cosperiod
-    --> T_max: int = 23000
-    --> train/val loss divergieren hier am meisten
-
-22_23_cos2_longer_cosperiod_larger_minlr
-    --> T_max: int = 23000
-    --> min lr = 1.5e-3
-
-22_23_cos2_longer_period_const_lr
-    --> lr = 3e-3 = const
-
-# ------------------------------------------------------------
-# vary weight decay
-baseline:
-    --> weight_decay: float = 1.83e-5
-
-22_23_cos2_wdx2p5
-    --> weight_decay x 2.5
-
-22_23_cos2_wdx5
-    --> weight_decay x 5
-
-22_23_cos2_wdx7p5
-    --> weight_decay x 7.5
-
-22_23_cos2_wdx10
-    --> weight_decay x 10
-
-# Zusammenfassung weight decay variation:
-loss kurven sehen eig gleich aus, andere plots soweit auch
-------------------------------------------------------------
 # ----------------------------------------------------------
 ERA 24
 # ----------------------------------------------------------
-# vary warmup
+Mit neuem pull: half_cos neu anpassen, da NN nicht auskonvergiert ist nach ~16500 epochen
 
-era24_baseline
-    warmup_iterations: int = 100
-era24_warmup_200
-era24_warmup_300
-era24_warmup_400
-era24_warmup_500
-era24_warmup_600
+test_cosscheduler_halfcos_reference
 
-# Zusammenfassung:
-warmup variation macht wemig unterschied, alle Modelle divergieren irgendwann
-warmup 400-600 iterationen am besten geeignet
+test_cosscheduler20k
+test_cosscheduler22k
+test_cosscheduler25k
+test_cosscheduler30k
+--> 20k am besten, auch besser als reference
+
+# ---
+test_cosscheduler25k_largerlr
+    - ini lr = 8e-3
+    - schlecht
+test_cosscheduler_16500_largerlr
+    ini lr = 5e-3
+test_cosscheduler_16500_xlargerlr
+    ini lr = 7e-3
+--> larger lr doesnt really improve training
+
+test_cosscheduler_xlarge_minlr
+    - min lr = 5e-4
+test_cosscheduler_large_minlr
+    - min lr = 1e-4
+--> larger min lr doesnt improve training
+
+test_cosscheduler20k_largerlr
+    lr=5e-3
+test_cosscheduler20k_largerminlr
+    eta_min=5e-5
+test_cosscheduler20k_largerlr_largerminlr
+    lr=4e-3
+    eta_min=5e-5
+
+test_cosscheduler20k_smallerlr
+    lr=1e-3
+test_cosscheduler20k_muchsmallerlr
+    lr=7e-4
+
+--> 30k works very well
+--> smaller ini lr works very well
+
+# ---
+# final test: how much smaller the lr
+
+test2_cosscheduler30k_lilsmallerlr
+    2.4e-3
+test2_cosscheduler30k_smallerlr
+    2e-3
+ test2_cosscheduler30k_muchsmallerlr
+    1e-3
+--> all perform very alike; 2.4e-3 the best
+--> new baseline: 30k epochs, ini lr =  2.4e-3, but overtraining happens early
+# ----------------------------------------------------------
+# vary weight decay to prevent overtraining
+scan_weight_decay_2
+    wd = 2e-1
+scan_weight_decay_2p5
+    wd = 2.5e-1
+scan_weight_decay_5
 
 # ----------------------------------------------------------
-# re-weighting decay modes (sl, dl, fh)
+# comparing only fullsim with fast+fullsim trainings
 
-era24_sampling_111
-era24_sampling_11p51
-era24_sampling_121
-era24_sampling_1p511
-era24_sampling_211
-era24_sampling_1p51p51
-era24_sampling_221
+era24_fullsim_baseline
+era24_fullsim_1p511
+...
+era24_fast_and_fullsim_baseline
+era24_baseline_fastsim_pretraining
